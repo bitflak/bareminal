@@ -339,6 +339,11 @@ where
                             self.pending_active = true;
                             return Ok(true);
                         }
+                        Control::Delete => {
+                            if self.cmdline.delete_char_forward() {
+                                self.writer.flush_write(DELETE_CHAR).await?;
+                            }
+                        }
                         Control::Left => {
                             if self.cmdline.move_left() {
                                 self.writer.flush_write(CURSOR_LEFT).await?;
@@ -346,6 +351,16 @@ where
                         }
                         Control::Right => {
                             if self.cmdline.move_right() {
+                                self.writer.flush_write(CURSOR_RIGHT).await?;
+                            }
+                        }
+                        Control::Home => {
+                            while self.cmdline.move_left() {
+                                self.writer.flush_write(CURSOR_LEFT).await?;
+                            }
+                        }
+                        Control::End => {
+                            while self.cmdline.move_right() {
                                 self.writer.flush_write(CURSOR_RIGHT).await?;
                             }
                         }

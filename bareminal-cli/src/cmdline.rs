@@ -131,6 +131,14 @@ impl<const MAX_CMD_BUFFER: usize, const HISTORY_SIZE: usize> CmdLine<MAX_CMD_BUF
         false
     }
 
+    pub fn delete_char_forward(&mut self) -> bool {
+        if self.output.delete_char(self.cursor + 1) {
+            self.total -= 1;
+            return true;
+        }
+        false
+    }
+
     pub fn reset(&mut self) {
         self.last_buffer = None;
         self.history_pos = 0;
@@ -270,6 +278,29 @@ mod tests {
         assert_eq!(cmd.as_bytes().unwrap(), b"abde");
         assert_eq!(cmd.total, 4);
         assert_eq!(cmd.cursor, 2);
+    }
+
+    #[test]
+    fn test_delete_char_forward() {
+        let mut cmd = CmdLine::<MAX_BUF, MAX_HIST>::new();
+        cmd.insert_chars("abc");
+        cmd.move_left();
+        cmd.move_left();
+        assert_eq!(cmd.cursor, 1);
+        assert!(cmd.delete_char_forward());
+        assert_eq!(cmd.as_bytes().unwrap(), b"ac");
+        assert_eq!(cmd.total, 2);
+        assert_eq!(cmd.cursor, 1);
+    }
+
+    #[test]
+    fn test_delete_char_forward_at_end() {
+        let mut cmd = CmdLine::<MAX_BUF, MAX_HIST>::new();
+        cmd.insert_chars("abc");
+        assert!(!cmd.delete_char_forward());
+        assert_eq!(cmd.as_bytes().unwrap(), b"abc");
+        assert_eq!(cmd.total, 3);
+        assert_eq!(cmd.cursor, 3);
     }
 
     #[test]

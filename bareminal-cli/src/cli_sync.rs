@@ -277,6 +277,11 @@ where
                                 self.redraw_write("Run help for more information".as_bytes())?;
                             }
                         }
+                        Control::Delete => {
+                            if self.cmdline.delete_char_forward() {
+                                self.writer.write(DELETE_CHAR)?;
+                            }
+                        }
                         Control::Left => {
                             if self.cmdline.move_left() {
                                 self.writer.write(CURSOR_LEFT)?;
@@ -284,6 +289,16 @@ where
                         }
                         Control::Right => {
                             if self.cmdline.move_right() {
+                                self.writer.write(CURSOR_RIGHT)?;
+                            }
+                        }
+                        Control::Home => {
+                            while self.cmdline.move_left() {
+                                self.writer.write(CURSOR_LEFT)?;
+                            }
+                        }
+                        Control::End => {
+                            while self.cmdline.move_right() {
                                 self.writer.write(CURSOR_RIGHT)?;
                             }
                         }

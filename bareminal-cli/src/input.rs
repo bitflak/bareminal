@@ -9,8 +9,11 @@ use core::prelude::rust_2024::derive;
 #[derive(Debug)]
 pub enum Control {
     Backspace,
+    Delete,
     Down,
+    End,
     Enter,
+    Home,
     Left,
     Right,
     Tab,
@@ -30,6 +33,7 @@ pub enum InputType<'a> {
 pub struct InputParser {
     acc: utf::Utf8Accumulator,
     csi: bool,
+    csi_param: u8,
     prev_byte: u8,
 }
 
@@ -42,12 +46,29 @@ impl InputParser {
         let prev_byte = self.prev_byte;
         self.prev_byte = byte;
         if self.csi {
+            if byte.is_ascii_digit() {
+                self.csi_param = self
+                    .csi_param
+                    .saturating_mul(10)
+                    .saturating_add(byte - b'0');
+                return None;
+            }
             self.csi = false;
+            let param = self.csi_param;
+            self.csi_param = 0;
             let control = match byte {
                 b'A' => Control::Up,
                 b'B' => Control::Down,
                 b'C' => Control::Right,
                 b'D' => Control::Left,
+                b'H' => Control::Home,
+                b'F' => Control::End,
+                b'~' => match param {
+                    1 | 7 => Control::Home,
+                    3 => Control::Delete,
+                    4 | 8 => Control::End,
+                    _ => return None,
+                },
                 _ => return None,
             };
             Some(InputType::Ctrl(control))
@@ -83,8 +104,11 @@ mod tests {
     #[derive(Debug, PartialEq, Eq)]
     enum ControlKind {
         Backspace,
+        Delete,
         Down,
+        End,
         Enter,
+        Home,
         Left,
         Right,
         Tab,
@@ -96,8 +120,11 @@ mod tests {
     fn kind_of(c: &Control) -> ControlKind {
         match c {
             Control::Backspace => ControlKind::Backspace,
+            Control::Delete => ControlKind::Delete,
             Control::Down => ControlKind::Down,
+            Control::End => ControlKind::End,
             Control::Enter => ControlKind::Enter,
+            Control::Home => ControlKind::Home,
             Control::Left => ControlKind::Left,
             Control::Right => ControlKind::Right,
             Control::Tab => ControlKind::Tab,
@@ -257,6 +284,65 @@ mod tests {
         assert_eq!(
             feed(&mut p, &[0x1B, b'[', b'D']),
             vec![Owned::Ctrl(ControlKind::Left)]
+        );
+    }
+
+    #[test]
+    fn delete_key_emits_delete() {
+        let mut p = InputParser::new();
+        assert_eq!(
+            feed(&mut p, &[0x1B, b'[', b'3', b'~']),
+            vec![Owned::Ctrl(ControlKind::Delete)]
+        );
+    }
+
+    #[test]
+    fn home_key_tilde_emits_home() {
+        let mut p = InputParser::new();
+        assert_eq!(
+            feed(&mut p, &[0x1B, b'[', b'1', b'~']),
+            vec![Owned::Ctrl(ControlKind::Home)]
+        );
+    }
+
+    #[test]
+    fn home_key_letter_emits_home() {
+        let mut p = InputParser::new();
+        assert_eq!(
+            feed(&mut p, &[0x1B, b'[', b'H']),
+            vec![Owned::Ctrl(ControlKind::Home)]
+        );
+    }
+
+    #[test]
+    fn end_key_tilde_emits_end() {
+        let mut p = InputParser::new();
+        assert_eq!(
+            feed(&mut p, &[0x1B, b'[', b'4', b'~']),
+            vec![Owned::Ctrl(ControlKind::End)]
+        );
+    }
+
+    #[test]
+    fn end_key_letter_emits_end() {
+        let mut p = InputParser::new();
+        assert_eq!(
+            feed(&mut p, &[0x1B, b'[', b'F']),
+            vec![Owned::Ctrl(ControlKind::End)]
+        );
+    }
+
+    #[test]
+    fn delete_key_followed_by_text() {
+        let mut p = InputParser::new();
+        let out = feed(&mut p, &[0x1B, b'[', b'3', b'~', b'h', b'i']);
+        assert_eq!(
+            out,
+            vec![
+                Owned::Ctrl(ControlKind::Delete),
+                Owned::Char("h".into()),
+                Owned::Char("i".into()),
+            ],
         );
     }
 
