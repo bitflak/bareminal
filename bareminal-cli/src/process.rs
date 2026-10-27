@@ -9,6 +9,7 @@ use core::option::Option::Some;
 use core::prelude::rust_2024::derive;
 use core::result::Result;
 
+use crate::buffer::Buffer;
 use crate::tokens::TokensIter;
 
 #[derive(Debug, PartialEq)]
@@ -76,12 +77,59 @@ impl<'a> ProcessError<'a> {
 
 pub trait CommandsParser {
     type Match<'m>: core::fmt::Debug;
-    fn autocomplete(name: &str) -> Option<&'static str>;
+    /// Calls `f` once for every command name starting with `name`.
+    fn completions(name: &str, f: &mut dyn FnMut(&'static str));
+    /// Completes `name` up to the point where the matching command names
+    /// diverge. Returns `None` if no command name starts with `name`.
+    fn autocomplete(name: &str) -> Option<&'static str> {
+        let mut completion: Option<&'static str> = None;
+        Self::completions(name, &mut |candidate| {
+            completion = Some(match completion {
+                Some(prev) => common_prefix(prev, candidate),
+                None => candidate,
+            });
+        });
+        completion
+    }
     fn parse<'p>(tokens: &mut TokensIter<'p>) -> Result<Self::Match<'p>, ProcessError<'p>>;
     fn help() -> &'static [HelpSegment];
     fn help_for(name: &str) -> &'static [HelpSegment];
     fn help_lines() -> HelpIter {
         HelpIter::single(Self::help())
+    }
+}
+
+/// Returns the longest common prefix of `a` and `b`, borrowed from `a`.
+pub fn common_prefix(a: &'static str, b: &str) -> &'static str {
+    let mut end = 0;
+    for ((i, ca), cb) in a.char_indices().zip(b.chars()) {
+        if ca != cb {
+            break;
+        }
+        end = i + ca.len_utf8();
+    }
+    &a[..end]
+}
+
+/// Writes all command names starting with `name` into `buffer`, separated by
+/// two spaces. Names that no longer fit are left out.
+pub fn write_completions<C: CommandsParser, const N: usize>(name: &str, buffer: &mut Buffer<N>) {
+    C::completions(name, &mut |candidate| {
+        let used = buffer.as_bytes().map_or(0, |bytes| bytes.len());
+        let separator = if used > 0 { "  " } else { "" };
+        if used + separator.len() + candidate.len() <= N {
+            buffer.write_str(separator);
+            buffer.write_str(candidate);
+        }
+    });
+}
+
+/// Calls `f` for every entry of `names` starting with `name`.
+pub fn completions_from(names: &[&'static str], name: &str, f: &mut dyn FnMut(&'static str)) {
+    for &candidate in names {
+        if candidate.starts_with(name) {
+            f(candidate);
+        }
     }
 }
 
@@ -331,5 +379,51 @@ impl Format for RuntimeError {
             RuntimeError::ReadFailed => write!(f, "Write failed"),
             RuntimeError::WriteFailed => write!(f, "Write failed"),
         }
+    }
+}
+
+#[cfg(test)]
+mod autocomplete_tests {
+    use super::*;
+
+    struct Names;
+
+    impl CommandsParser for Names {
+        type Match<'m> = ();
+        fn completions(name: &str, f: &mut dyn FnMut(&'static str)) {
+            completions_from(&["help", "hello", "echo", "simple", "simple2"], name, f);
+        }
+        fn parse<'p>(_: &mut TokensIter<'p>) -> Result<(), ProcessError<'p>> {
+            Err(ProcessError::Unknown)
+        }
+        fn help() -> &'static [HelpSegment] {
+            &[]
+        }
+        fn help_for(_: &str) -> &'static [HelpSegment] {
+            &[]
+        }
+    }
+
+    #[test]
+    fn completes_unique_match_fully() {
+        assert_eq!(Names::autocomplete("ec"), Some("echo"));
+    }
+
+    #[test]
+    fn completes_until_candidates_diverge() {
+        assert_eq!(Names::autocomplete("h"), Some("hel"));
+        assert_eq!(Names::autocomplete("s"), Some("simple"));
+    }
+
+    #[test]
+    fn no_match_returns_none() {
+        assert_eq!(Names::autocomplete("x"), None);
+    }
+
+    #[test]
+    fn common_prefix_stops_at_first_difference() {
+        assert_eq!(common_prefix("status", "stop"), "st");
+        assert_eq!(common_prefix("stop", "stop"), "stop");
+        assert_eq!(common_prefix("stop", ""), "");
     }
 }
