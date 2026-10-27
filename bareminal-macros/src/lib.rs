@@ -1380,9 +1380,9 @@ pub fn derive(input: TokenStream) -> TokenStream {
                 }
             }
 
-            fn autocomplete(name: &str) -> ::core::option::Option<&'static str> {
+            fn completions(name: &str, f: &mut dyn FnMut(&'static str)) {
                 static __NAMES: &[&str] = &["help", #(#variant_names),*];
-                ::bareminal_cli::process::autocomplete_from(__NAMES, name)
+                ::bareminal_cli::process::completions_from(__NAMES, name, f)
             }
         }
 
@@ -1512,16 +1512,16 @@ pub fn derive_command_group(input: TokenStream) -> TokenStream {
 
     let (impl_generics, ty_generics, where_clause) = ast.generics.split_for_impl();
 
-    let autocomplete_delegates: Vec<TokenStream2> = data_enum
+    let completions_delegates: Vec<TokenStream2> = data_enum
         .variants
         .iter()
         .filter_map(|v| match &v.fields {
             Fields::Unnamed(unnamed) if unnamed.unnamed.len() == 1 => {
                 let inner_ty = &unnamed.unnamed[0].ty;
                 Some(quote! {
-                    completion = ::bareminal_cli::process::merge_completions(
-                        completion,
-                        <#inner_ty as ::bareminal_cli::process::CommandsParser>::autocomplete(name),
+                    <#inner_ty as ::bareminal_cli::process::CommandsParser>::completions(
+                        name,
+                        &mut |candidate| if candidate != "help" { f(candidate) },
                     );
                 })
             }
@@ -1576,10 +1576,12 @@ pub fn derive_command_group(input: TokenStream) -> TokenStream {
                 ::bareminal_cli::process::HelpIter::multi(&__SECTIONS)
             }
 
-            fn autocomplete(name: &str) -> ::core::option::Option<&'static str> {
-                let mut completion: ::core::option::Option<&'static str> = None;
-                #(#autocomplete_delegates)*
-                completion
+            fn completions(name: &str, f: &mut dyn FnMut(&'static str)) {
+                // Every member lists the built-in "help"; emit it only once.
+                if "help".starts_with(name) {
+                    f("help");
+                }
+                #(#completions_delegates)*
             }
         }
     };

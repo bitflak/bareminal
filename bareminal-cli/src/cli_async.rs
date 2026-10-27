@@ -28,7 +28,7 @@ use crate::{
     bytes::*,
     cmdline,
     input::{Control, InputParser, InputType},
-    process::{CommandsParser, HelpIter, ProcessError, RuntimeError},
+    process::{CommandsParser, HelpIter, ProcessError, RuntimeError, write_completions},
 };
 
 pub struct CommandWriter<W: AsyncWrite + Unpin> {
@@ -256,6 +256,7 @@ where
     pending_buffer: Option<Buffer<MCB>>,
     pending_offset: usize,
     pending_active: bool,
+    last_was_tab: bool,
     _phantom: core::marker::PhantomData<C>,
 }
 
@@ -272,6 +273,7 @@ where
             pending_buffer: None,
             pending_offset: 0,
             pending_active: false,
+            last_was_tab: false,
             _phantom: core::marker::PhantomData,
         };
 
@@ -325,6 +327,7 @@ where
 
     pub async fn add_byte(&mut self, byte: u8) -> Result<bool, RuntimeError> {
         if let Some(result) = self.processor.push_byte(byte) {
+            let repeated_tab = core::mem::replace(&mut self.last_was_tab, false);
             match result {
                 InputType::Ctrl(control) => {
                     match control {
@@ -359,15 +362,28 @@ where
                             self.writer.flush_write(CRCLPROMPT).await?;
                         }
                         Control::Tab => {
+                            self.last_was_tab = true;
                             let mut buffer_copy = self.cmdline.clone_buffer();
                             if let Some(tokens) = buffer_copy.as_tokens()
                                 && let Some(last_token) = tokens.iter().peek_last()
-                                && let Some(completion) = C::autocomplete(last_token)
-                                && let Some(suffix) = completion.strip_prefix(last_token)
-                                && self.cmdline.insert_chars(suffix)
                             {
-                                self.redraw_prompt().await?;
-                                self.writer.flush().await?;
+                                let suffix = C::autocomplete(last_token)
+                                    .and_then(|completion| completion.strip_prefix(last_token))
+                                    .unwrap_or("");
+                                if self.cmdline.insert_chars(suffix) {
+                                    self.redraw_prompt().await?;
+                                    self.writer.flush().await?;
+                                } else if repeated_tab {
+                                    // Nothing left to complete: list the candidates.
+                                    let mut list = Buffer::<MCB>::new();
+                                    write_completions::<C, MCB>(last_token, &mut list);
+                                    if let Some(bytes) = list.as_bytes() {
+                                        self.writer.write(CRLF).await?;
+                                        self.writer.write_line(bytes).await?;
+                                        self.redraw_prompt().await?;
+                                        self.writer.flush().await?;
+                                    }
+                                }
                             }
                         }
                         Control::Up => {
@@ -586,9 +602,9 @@ mod tests {
             }
         }
 
-        fn autocomplete(name: &str) -> Option<&'static str> {
+        fn completions(name: &str, f: &mut dyn FnMut(&'static str)) {
             const NAMES: &[&str] = &["help", "hello", "echo"];
-            crate::process::autocomplete_from(NAMES, name)
+            crate::process::completions_from(NAMES, name, f)
         }
     }
 
@@ -621,6 +637,22 @@ mod tests {
         for byte in b"h\t" {
             cli.add_byte(*byte).await.unwrap();
         }
+        assert_eq!(cli.cmdline.as_bytes(), Some(&b"hel"[..]));
+    }
+
+    #[tokio::test]
+    async fn second_tab_lists_candidates() {
+        let writer = MockWriter::new();
+        let mut cli: Bareminal<TestCommand, _, 256, 4> = Bareminal::new(writer).await.unwrap();
+        for byte in b"h\t\t" {
+            cli.add_byte(*byte).await.unwrap();
+        }
+        let captured = cli.writer.writer.as_str();
+        assert!(
+            captured.contains("help  hello"),
+            "expected candidates: {:?}",
+            captured
+        );
         assert_eq!(cli.cmdline.as_bytes(), Some(&b"hel"[..]));
     }
 

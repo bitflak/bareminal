@@ -14,7 +14,7 @@ use crate::{
     bytes::*,
     cmdline,
     input::{Control, InputParser, InputType},
-    process::{CommandsParser, HelpIter, ProcessError, RuntimeError},
+    process::{CommandsParser, HelpIter, ProcessError, RuntimeError, write_completions},
 };
 
 pub struct CommandWriter<W: Write> {
@@ -141,6 +141,7 @@ pub struct Bareminal<C, W: Write, const MAX_CMD_BUFFER: usize = 256, const HISTO
     processor: InputParser,
     writer: CommandWriter<W>,
     cmdline: cmdline::CmdLine<MAX_CMD_BUFFER, HISTORY_SIZE>,
+    last_was_tab: bool,
     _phantom: core::marker::PhantomData<C>,
 }
 
@@ -155,6 +156,7 @@ where
             processor: InputParser::new(),
             cmdline: cmdline::CmdLine::<MAX_CMD_BUFFER, HISTORY_SIZE>::new(),
             writer: CommandWriter { writer },
+            last_was_tab: false,
             _phantom: core::marker::PhantomData,
         };
 
@@ -207,6 +209,7 @@ where
         handle: impl for<'a> Fn(C::Match<'a>, &mut CommandWriter<W>),
     ) -> Result<(), RuntimeError> {
         if let Some(result) = self.processor.push_byte(byte) {
+            let repeated_tab = core::mem::replace(&mut self.last_was_tab, false);
             match result {
                 InputType::Ctrl(control) => {
                     match control {
@@ -296,14 +299,26 @@ where
                             self.writer.write(CRCLPROMPT)?;
                         }
                         Control::Tab => {
+                            self.last_was_tab = true;
                             let mut buffer_copy = self.cmdline.clone_buffer();
                             if let Some(tokens) = buffer_copy.as_tokens()
                                 && let Some(last_token) = tokens.iter().peek_last()
-                                && let Some(completion) = C::autocomplete(last_token)
-                                && let Some(suffix) = completion.strip_prefix(last_token)
-                                && self.cmdline.insert_chars(suffix)
                             {
-                                self.redraw_prompt()?;
+                                let suffix = C::autocomplete(last_token)
+                                    .and_then(|completion| completion.strip_prefix(last_token))
+                                    .unwrap_or("");
+                                if self.cmdline.insert_chars(suffix) {
+                                    self.redraw_prompt()?;
+                                } else if repeated_tab {
+                                    // Nothing left to complete: list the candidates.
+                                    let mut list = Buffer::<MAX_CMD_BUFFER>::new();
+                                    write_completions::<C, MAX_CMD_BUFFER>(last_token, &mut list);
+                                    if let Some(bytes) = list.as_bytes() {
+                                        self.writer.write(CRLF)?;
+                                        self.writer.write_line(bytes)?;
+                                        self.redraw_prompt()?;
+                                    }
+                                }
                             }
                         }
                         Control::Up => {
@@ -420,9 +435,9 @@ mod tests {
             }
         }
 
-        fn autocomplete(name: &str) -> Option<&'static str> {
+        fn completions(name: &str, f: &mut dyn FnMut(&'static str)) {
             const NAMES: &[&str] = &["help", "hello", "echo"];
-            crate::process::autocomplete_from(NAMES, name)
+            crate::process::completions_from(NAMES, name, f)
         }
 
         fn help_lines() -> HelpIter {
@@ -622,6 +637,28 @@ mod tests {
         input.extend_from_slice(b"lo\r");
         let dispatched = run_input(&mut cli, &input);
         assert_eq!(dispatched, vec!["Hello"]);
+    }
+
+    #[test]
+    fn second_tab_lists_candidates() {
+        let mw = MockWriter::new();
+        let mut cli: Bareminal<TestCommand, _, 256, 4> = Bareminal::new(mw.clone()).unwrap();
+        run_input(&mut cli, b"h\t");
+        mw.clear();
+        run_input(&mut cli, b"\t");
+        let out = mw.as_str();
+        assert!(out.contains("help  hello"), "expected candidates: {:?}", out);
+        assert!(out.ends_with("hel"), "expected redrawn input: {:?}", out);
+    }
+
+    #[test]
+    fn tab_after_other_key_does_not_list() {
+        let mw = MockWriter::new();
+        let mut cli: Bareminal<TestCommand, _, 256, 4> = Bareminal::new(mw.clone()).unwrap();
+        run_input(&mut cli, b"hel\t");
+        mw.clear();
+        run_input(&mut cli, b"\x7fl\t");
+        assert!(!mw.as_str().contains("help  hello"), "got: {:?}", mw.as_str());
     }
 
     #[test]
