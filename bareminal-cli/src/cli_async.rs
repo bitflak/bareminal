@@ -588,22 +588,7 @@ mod tests {
 
         fn autocomplete(name: &str) -> Option<&'static str> {
             const NAMES: &[&str] = &["help", "hello", "echo"];
-            let mut found = None;
-            let mut return_next = false;
-            for &c in NAMES {
-                if c.starts_with(name) {
-                    if return_next {
-                        return Some(c);
-                    }
-                    if found.is_none() {
-                        found = Some(c);
-                    }
-                    if c == name {
-                        return_next = true;
-                    }
-                }
-            }
-            found
+            crate::process::autocomplete_from(NAMES, name)
         }
     }
 
@@ -627,6 +612,16 @@ mod tests {
             let pending = cli.add_byte(*byte).await.unwrap();
             assert!(!pending, "no command should be pending while typing");
         }
+    }
+
+    #[tokio::test]
+    async fn tab_completes_until_next_difference() {
+        let writer = MockWriter::new();
+        let mut cli: Bareminal<TestCommand, _, 256, 4> = Bareminal::new(writer).await.unwrap();
+        for byte in b"h\t" {
+            cli.add_byte(*byte).await.unwrap();
+        }
+        assert_eq!(cli.cmdline.as_bytes(), Some(&b"hel"[..]));
     }
 
     #[tokio::test]

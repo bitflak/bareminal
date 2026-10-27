@@ -85,6 +85,42 @@ pub trait CommandsParser {
     }
 }
 
+/// Returns the longest common prefix of `a` and `b`, borrowed from `a`.
+pub fn common_prefix(a: &'static str, b: &str) -> &'static str {
+    let mut end = 0;
+    for ((i, ca), cb) in a.char_indices().zip(b.chars()) {
+        if ca != cb {
+            break;
+        }
+        end = i + ca.len_utf8();
+    }
+    &a[..end]
+}
+
+/// Merges two partial completions into their longest common prefix.
+pub fn merge_completions(
+    a: Option<&'static str>,
+    b: Option<&'static str>,
+) -> Option<&'static str> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(common_prefix(a, b)),
+        (a, None) => a,
+        (None, b) => b,
+    }
+}
+
+/// Completes `name` against `names` up to the point where the matching
+/// candidates diverge. Returns `None` if no candidate starts with `name`.
+pub fn autocomplete_from(names: &[&'static str], name: &str) -> Option<&'static str> {
+    let mut completion = None;
+    for &candidate in names {
+        if candidate.starts_with(name) {
+            completion = merge_completions(completion, Some(candidate));
+        }
+    }
+    completion
+}
+
 /// Maximum rendered width of a single help line (used for runtime
 /// rendering of `one_of` segments whose values are not known at
 /// macro-expansion time). Lines that would overflow are truncated.
@@ -331,5 +367,36 @@ impl Format for RuntimeError {
             RuntimeError::ReadFailed => write!(f, "Write failed"),
             RuntimeError::WriteFailed => write!(f, "Write failed"),
         }
+    }
+}
+
+#[cfg(test)]
+mod autocomplete_tests {
+    use super::*;
+
+    const NAMES: &[&str] = &["help", "hello", "echo", "simple", "simple2"];
+
+    #[test]
+    fn completes_unique_match_fully() {
+        assert_eq!(autocomplete_from(NAMES, "ec"), Some("echo"));
+    }
+
+    #[test]
+    fn completes_until_candidates_diverge() {
+        assert_eq!(autocomplete_from(NAMES, "h"), Some("hel"));
+        assert_eq!(autocomplete_from(NAMES, "s"), Some("simple"));
+    }
+
+    #[test]
+    fn no_match_returns_none() {
+        assert_eq!(autocomplete_from(NAMES, "x"), None);
+    }
+
+    #[test]
+    fn merges_across_groups() {
+        let a = autocomplete_from(&["status"], "st");
+        let b = autocomplete_from(&["stop"], "st");
+        assert_eq!(merge_completions(a, b), Some("st"));
+        assert_eq!(merge_completions(a, None), Some("status"));
     }
 }

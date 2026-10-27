@@ -1382,30 +1382,7 @@ pub fn derive(input: TokenStream) -> TokenStream {
 
             fn autocomplete(name: &str) -> ::core::option::Option<&'static str> {
                 static __NAMES: &[&str] = &["help", #(#variant_names),*];
-
-                // Two-pass: first find an exact match's position among prefix matches,
-                // then return the candidate after it (or the first match if no exact match).
-
-                let mut first_match: ::core::option::Option<&'static str> = None;
-                let mut return_next = false;
-                let mut i = 0;
-                while i < __NAMES.len() {
-                    let candidate = __NAMES[i];
-                    if candidate.starts_with(name) {
-                        if return_next {
-                            return Some(candidate);
-                        }
-                        if first_match.is_none() {
-                            first_match = Some(candidate);
-                        }
-                        if candidate == name {
-                            return_next = true;
-                        }
-                    }
-                    i += 1;
-                }
-
-                first_match
+                ::bareminal_cli::process::autocomplete_from(__NAMES, name)
             }
         }
 
@@ -1542,11 +1519,10 @@ pub fn derive_command_group(input: TokenStream) -> TokenStream {
             Fields::Unnamed(unnamed) if unnamed.unnamed.len() == 1 => {
                 let inner_ty = &unnamed.unnamed[0].ty;
                 Some(quote! {
-                    if let Some(candidate) =
-                        <#inner_ty as ::bareminal_cli::process::CommandsParser>::autocomplete(name)
-                    {
-                        return Some(candidate);
-                    }
+                    completion = ::bareminal_cli::process::merge_completions(
+                        completion,
+                        <#inner_ty as ::bareminal_cli::process::CommandsParser>::autocomplete(name),
+                    );
                 })
             }
             _ => None,
@@ -1601,8 +1577,9 @@ pub fn derive_command_group(input: TokenStream) -> TokenStream {
             }
 
             fn autocomplete(name: &str) -> ::core::option::Option<&'static str> {
+                let mut completion: ::core::option::Option<&'static str> = None;
                 #(#autocomplete_delegates)*
-                None
+                completion
             }
         }
     };

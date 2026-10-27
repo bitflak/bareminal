@@ -422,22 +422,7 @@ mod tests {
 
         fn autocomplete(name: &str) -> Option<&'static str> {
             const NAMES: &[&str] = &["help", "hello", "echo"];
-            let mut found = None;
-            let mut return_next = false;
-            for &c in NAMES {
-                if c.starts_with(name) {
-                    if return_next {
-                        return Some(c);
-                    }
-                    if found.is_none() {
-                        found = Some(c);
-                    }
-                    if c == name {
-                        return_next = true;
-                    }
-                }
-            }
-            found
+            crate::process::autocomplete_from(NAMES, name)
         }
 
         fn help_lines() -> HelpIter {
@@ -625,6 +610,18 @@ mod tests {
             "expected Echo: {:?}",
             dispatched[0]
         );
+    }
+
+    #[test]
+    fn tab_completes_until_next_difference() {
+        let mw = MockWriter::new();
+        let mut cli: Bareminal<TestCommand, _, 256, 4> = Bareminal::new(mw.clone()).unwrap();
+        // "h" → "hel" (shared by "help" and "hello"), then "lo" + Enter
+        let mut input = b"h".to_vec();
+        input.push(b'\t');
+        input.extend_from_slice(b"lo\r");
+        let dispatched = run_input(&mut cli, &input);
+        assert_eq!(dispatched, vec!["Hello"]);
     }
 
     #[test]
