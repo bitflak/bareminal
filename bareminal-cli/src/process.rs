@@ -376,7 +376,7 @@ impl Format for RuntimeError {
             RuntimeError::FlushFailed => write!(f, "Flush failed"),
             RuntimeError::HistoryQueueError => write!(f, "Enqueue history error"),
             RuntimeError::Msg(msg) => write!(f, "{}", msg),
-            RuntimeError::ReadFailed => write!(f, "Write failed"),
+            RuntimeError::ReadFailed => write!(f, "Read failed"),
             RuntimeError::WriteFailed => write!(f, "Write failed"),
         }
     }
