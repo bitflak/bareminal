@@ -28,8 +28,14 @@ impl<const MAX_BUFFER: usize> Buffer<MAX_BUFFER> {
         }
     }
 
-    /// Attention: Each bytes array expected to be a single char
+    /// Attention: Each bytes array expected to be a single char.
+    /// Returns `false` and leaves the buffer untouched if `bytes` is not
+    /// valid UTF-8 or does not fit.
     pub fn write_char(&mut self, bytes: &[u8]) -> bool {
+        // The buffer is handed out as `&str` without re-validation.
+        if core::str::from_utf8(bytes).is_err() {
+            return false;
+        }
         if self.size + bytes.len() <= MAX_BUFFER {
             for &byte in bytes {
                 self.buffer[self.size] = byte;
@@ -68,9 +74,11 @@ impl<const MAX_BUFFER: usize> Buffer<MAX_BUFFER> {
         }
     }
 
-    /// Each bytes array expected to have exactly one vald utf8 charcter
+    /// Each bytes array expected to have exactly one vald utf8 charcter.
+    /// Returns `false` and leaves the buffer untouched if `bytes` is not
+    /// valid UTF-8, does not fit or `pos` is out of range.
     pub fn write_at_char_pos(&mut self, bytes: &[u8], pos: usize) -> bool {
-        if self.size + bytes.len() > MAX_BUFFER {
+        if core::str::from_utf8(bytes).is_err() || self.size + bytes.len() > MAX_BUFFER {
             return false;
         }
 
@@ -121,8 +129,7 @@ impl<const MAX_BUFFER: usize> Buffer<MAX_BUFFER> {
         }
     }
 
-    /// # Safety
-    /// The caller must ensure `bytes` contains valid UTF-8.
+    /// Byte offset of the character at `pos`, if there is one.
     pub fn byte_index(&self, pos: usize) -> Option<usize> {
         byte_index(&self.buffer[..self.size], pos)
     }
@@ -447,8 +454,10 @@ impl<const MAX_BUFFER: usize> FromStr for Buffer<MAX_BUFFER> {
     }
 }
 
-pub fn byte_index(bytes: &[u8], pos: usize) -> Option<usize> {
-    // SAFETY: caller guarantees valid UTF-8
+/// `bytes` must be valid UTF-8: callers pass the contents of a `Buffer`,
+/// or a suffix of it that starts at a character boundary.
+pub(crate) fn byte_index(bytes: &[u8], pos: usize) -> Option<usize> {
+    // SAFETY: guaranteed by the callers, see above
     let s = unsafe { core::str::from_utf8_unchecked(bytes) };
 
     s.char_indices()
@@ -545,6 +554,24 @@ mod tests {
         buffer.write_char(b"abc");
         assert!(!buffer.delete_char(0));
         assert!(!buffer.delete_char(4));
+    }
+
+    #[test]
+    fn write_char_rejects_invalid_utf8() {
+        let mut buffer = Buffer::<16>::new();
+        assert!(buffer.write_char(b"a"));
+        assert!(!buffer.write_char(&[0xFF, 0xFE]));
+        assert!(!buffer.write_char(&[0xE6])); // truncated multi-byte sequence
+        assert_eq!(buffer.as_str(), Some("a"));
+    }
+
+    #[test]
+    fn write_at_char_pos_rejects_invalid_utf8() {
+        let mut buffer = Buffer::<16>::new();
+        buffer.write_str("ab");
+        assert!(!buffer.write_at_char_pos(&[0x80], 1));
+        assert!(buffer.write_at_char_pos("é".as_bytes(), 1));
+        assert_eq!(buffer.as_str(), Some("aéb"));
     }
 
     /// Helper: render the buffer's contents as a `&str` for assertions.
