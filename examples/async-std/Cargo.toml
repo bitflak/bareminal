@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 bareminal_cli = { path = "../../bareminal-cli", default-features = false, features = [
+  "json",
   "async-std",
 ] }
 bareminal_macros = { path = "../../bareminal-macros" }
