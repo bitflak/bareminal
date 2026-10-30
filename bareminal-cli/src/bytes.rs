@@ -6,7 +6,9 @@ pub const DELETE_CHAR: &[u8] = b"\x1B[P";
 pub const INSERT_CHAR: &[u8] = b"\x1B[@";
 pub const CRLFPROMPT: &[u8] = "\r\n❯ ".as_bytes();
 pub const CRCLPROMPT: &[u8] = "\r\x1B[2K❯ ".as_bytes();
-pub const PROMPT: &[u8] = "❯ ".as_bytes();
+/// Prompt used by `Bareminal::new`; see `Bareminal::with_prompt`.
+pub const DEFAULT_PROMPT: &str = "❯ ";
+pub const PROMPT: &[u8] = DEFAULT_PROMPT.as_bytes();
 pub const CRLF: &[u8] = b"\r\n";
 pub const START_SYNC: &[u8] = b"\x1B[?2026h";
 pub const START_SYNC_AND_ERASE_SCREEN: &[u8] = b"\x1B[?2026h\x1B[H\r\x1B[2J";
