@@ -362,10 +362,10 @@ impl From<core::fmt::Error> for RuntimeError {
     }
 }
 
-#[cfg(feature = "async-no-std")]
+#[cfg(feature = "defmt")]
 use defmt::{Format, Formatter, write};
 
-#[cfg(feature = "async-no-std")]
+#[cfg(feature = "defmt")]
 impl Format for RuntimeError {
     fn format(&self, f: Formatter) {
         match self {
