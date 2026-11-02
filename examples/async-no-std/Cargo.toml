@@ -67,6 +67,7 @@ stm32-fmc = "0.4.0"
 # serde-json-core = "0.6.0"
 bareminal_cli = { path = "../../bareminal-cli", default-features = false, features = [
   "async-no-std",
+  "defmt",
 ] }
 bareminal_macros = { path = "../../bareminal-macros" }
 serde = { version = "1.0", default-features = false, features = ["derive"] }

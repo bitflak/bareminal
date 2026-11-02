@@ -35,6 +35,8 @@ bareminal_macros = { version = "0.3" }
 
 bareminal_cli = { version = "0.3", default-features = false, features = [
   "async-no-std",
+  # optional: implements `defmt::Format` for `RuntimeError`
+  "defmt",
 ] }
 
 // or
