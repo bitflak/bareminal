@@ -27,15 +27,15 @@ impl Utf8Accumulator {
         self.len = 0;
     }
 
-    /// The returned slice borrows from the accumulator's internal buffer and
-    /// remains valid until the next call to `push`.
+    /// Feed one byte from the stream. Returns the decoded character once a
+    /// complete, valid UTF-8 sequence has been received.
+    ///
+    /// Invalid input (stray continuation bytes, invalid lead bytes, overlong
+    /// encodings, surrogates, code points above U+10FFFF) is dropped.
     #[inline]
-    pub fn push(&mut self, byte: u8) -> Option<&str> {
+    pub fn push(&mut self, byte: u8) -> Option<char> {
         if self.remaining == 0 && byte < 0x80 {
-            self.buf[0] = byte;
-            self.len = 1;
-            // SAFETY: byte < 0x80 is always valid UTF-8 of length 1.
-            return Some(unsafe { core::str::from_utf8_unchecked(&self.buf[..1]) });
+            return Some(byte as char);
         }
 
         if self.remaining == 0 {
@@ -83,45 +83,14 @@ impl Utf8Accumulator {
                 return None;
             }
 
-            let total_len = self.len as usize;
-            let cp = decode_codepoint(&self.buf[..total_len]);
+            let len = self.len as usize;
+            self.reset();
 
-            // Reject surrogates (U+D800..=U+DFFF) and values > U+10FFFF.
-            //
-            // Note: overlong 3-byte sequences (cp < 0x800) and overlong 4-byte
-            // (cp < 0x10000) can still slip through here. If you need strict
-            // RFC 3629 compliance, add those checks. For most embedded stream
-            // use cases (UART echo, protocol framing), char::from_u32 is enough.
-            if char::from_u32(cp).is_none() {
-                self.reset();
-                return None;
-            }
-
-            // SAFETY: bytes in buf form a validated UTF-8 sequence whose
-            // code point is accepted by char::from_u32.
-            self.remaining = 0;
-            Some(unsafe { core::str::from_utf8_unchecked(&self.buf[..total_len]) })
+            // Let core do the full validation (overlongs, surrogates, range).
+            core::str::from_utf8(&self.buf[..len])
+                .ok()
+                .and_then(|s| s.chars().next())
         }
-    }
-}
-
-#[inline]
-fn decode_codepoint(bytes: &[u8]) -> u32 {
-    match bytes.len() {
-        1 => bytes[0] as u32,
-        2 => ((bytes[0] & 0x1F) as u32) << 6 | (bytes[1] & 0x3F) as u32,
-        3 => {
-            ((bytes[0] & 0x0F) as u32) << 12
-                | ((bytes[1] & 0x3F) as u32) << 6
-                | (bytes[2] & 0x3F) as u32
-        }
-        4 => {
-            ((bytes[0] & 0x07) as u32) << 18
-                | ((bytes[1] & 0x3F) as u32) << 12
-                | ((bytes[2] & 0x3F) as u32) << 6
-                | (bytes[3] & 0x3F) as u32
-        }
-        _ => 0, // unreachable
     }
 }
 
@@ -138,7 +107,7 @@ mod tests {
 
         for &byte in expected.as_bytes() {
             if let Some(ch) = acc.push(byte) {
-                text[i] = ch.chars().next().unwrap();
+                text[i] = ch;
                 i += 1;
             }
         }
@@ -149,8 +118,8 @@ mod tests {
     #[test]
     fn ascii() {
         let mut acc = Utf8Accumulator::new();
-        assert_eq!(acc.push(b'A'), Some("A"));
-        assert_eq!(acc.push(b'z'), Some("z"));
+        assert_eq!(acc.push(b'A'), Some('A'));
+        assert_eq!(acc.push(b'z'), Some('z'));
     }
 
     #[test]
@@ -158,7 +127,7 @@ mod tests {
         // 'ä' = 0xC3 0xA4
         let mut acc = Utf8Accumulator::new();
         assert_eq!(acc.push(0xC3), None);
-        assert_eq!(acc.push(0xA4), Some("ä"));
+        assert_eq!(acc.push(0xA4), Some('ä'));
     }
 
     #[test]
@@ -167,7 +136,7 @@ mod tests {
         let mut acc = Utf8Accumulator::new();
         assert_eq!(acc.push(0xE2), None);
         assert_eq!(acc.push(0x82), None);
-        assert_eq!(acc.push(0xAC), Some("€"));
+        assert_eq!(acc.push(0xAC), Some('€'));
     }
 
     #[test]
@@ -177,7 +146,7 @@ mod tests {
         assert_eq!(acc.push(0xF0), None);
         assert_eq!(acc.push(0x9F), None);
         assert_eq!(acc.push(0xA6), None);
-        assert_eq!(acc.push(0x80), Some("🦀"));
+        assert_eq!(acc.push(0x80), Some('🦀'));
     }
 
     #[test]
@@ -185,6 +154,26 @@ mod tests {
         let mut acc = Utf8Accumulator::new();
         assert_eq!(acc.push(0x80), None); // stray continuation
         assert_eq!(acc.push(0xFF), None); // invalid
-        assert_eq!(acc.push(b'X'), Some("X")); // recovers
+        assert_eq!(acc.push(b'X'), Some('X')); // recovers
+    }
+
+    #[test]
+    fn overlong_and_surrogate_sequences_rejected() {
+        let cases: &[&[u8]] = &[
+            &[0xE0, 0x80, 0x80],       // overlong 3-byte NUL
+            &[0xE0, 0x9F, 0xBF],       // overlong 3-byte (U+07FF)
+            &[0xF0, 0x80, 0x80, 0x80], // overlong 4-byte NUL
+            &[0xF0, 0x8F, 0xBF, 0xBF], // overlong 4-byte (U+FFFF)
+            &[0xED, 0xA0, 0x80],       // surrogate U+D800
+            &[0xF4, 0x90, 0x80, 0x80], // U+110000, out of range
+        ];
+        for bytes in cases {
+            let mut acc = Utf8Accumulator::new();
+            for &b in *bytes {
+                assert_eq!(acc.push(b), None, "{bytes:02X?}");
+            }
+            // The accumulator recovers afterwards.
+            assert_eq!(acc.push(b'X'), Some('X'));
+        }
     }
 }

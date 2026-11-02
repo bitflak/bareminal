@@ -23,9 +23,9 @@ pub enum Control {
 }
 
 #[derive(Debug)]
-pub enum InputType<'a> {
+pub enum InputType {
     Ctrl(Control),
-    Char(&'a str),
+    Char(char),
 }
 
 /// Handling different decoding types
@@ -42,7 +42,7 @@ impl InputParser {
         Self::default()
     }
 
-    pub fn push_byte(&mut self, byte: u8) -> Option<InputType<'_>> {
+    pub fn push_byte(&mut self, byte: u8) -> Option<InputType> {
         let prev_byte = self.prev_byte;
         self.prev_byte = byte;
         if self.csi {
@@ -140,7 +140,7 @@ mod tests {
             if let Some(event) = parser.push_byte(b) {
                 let owned = match event {
                     InputType::Ctrl(c) => Owned::Ctrl(kind_of(&c)),
-                    InputType::Char(s) => Owned::Char(s.to_string()),
+                    InputType::Char(c) => Owned::Char(c.to_string()),
                 };
                 out.push(owned);
             }
@@ -423,8 +423,8 @@ mod tests {
         let mut p = InputParser::new();
         assert!(p.push_byte(0xC3).is_none());
         match p.push_byte(0xA9) {
-            Some(InputType::Char(s)) => assert_eq!(s, "é"),
-            other => panic!("expected Char(\"é\"), got {:?}", other),
+            Some(InputType::Char(c)) => assert_eq!(c, 'é'),
+            other => panic!("expected Char('é'), got {:?}", other),
         }
     }
 
@@ -434,8 +434,8 @@ mod tests {
         assert!(p.push_byte(0xE6).is_none());
         assert!(p.push_byte(0x97).is_none());
         match p.push_byte(0xA5) {
-            Some(InputType::Char(s)) => assert_eq!(s, "日"),
-            other => panic!("expected Char(\"日\"), got {:?}", other),
+            Some(InputType::Char(c)) => assert_eq!(c, '日'),
+            other => panic!("expected Char('日'), got {:?}", other),
         }
     }
 
@@ -446,8 +446,8 @@ mod tests {
         assert!(p.push_byte(0x9F).is_none());
         assert!(p.push_byte(0xA6).is_none());
         match p.push_byte(0x80) {
-            Some(InputType::Char(s)) => assert_eq!(s, "🦀"),
-            other => panic!("expected Char(\"🦀\"), got {:?}", other),
+            Some(InputType::Char(c)) => assert_eq!(c, '🦀'),
+            other => panic!("expected Char('🦀'), got {:?}", other),
         }
     }
 

@@ -1,4 +1,4 @@
-use crate::{tokens::Tokens, utf::Utf8Accumulator};
+use crate::tokens::Tokens;
 use core::clone::Clone;
 use core::default::Default;
 use core::iter::Iterator;
@@ -28,36 +28,23 @@ impl<const MAX_BUFFER: usize> Buffer<MAX_BUFFER> {
         }
     }
 
-    /// Attention: Each bytes array expected to be a single char.
-    /// Returns `false` and leaves the buffer untouched if `bytes` is not
-    /// valid UTF-8 or does not fit.
-    pub fn write_char(&mut self, bytes: &[u8]) -> bool {
-        // The buffer is handed out as `&str` without re-validation.
-        if core::str::from_utf8(bytes).is_err() {
-            return false;
-        }
-        if self.size + bytes.len() <= MAX_BUFFER {
-            for &byte in bytes {
-                self.buffer[self.size] = byte;
-                self.size += 1;
-            }
-            return true;
-        }
-        false
+    /// Append a single character. Returns `false` and leaves the buffer
+    /// untouched if it does not fit.
+    pub fn write_char(&mut self, c: char) -> bool {
+        self.write_str(c.encode_utf8(&mut [0; 4]))
     }
 
+    /// Append a string. Returns `false` and leaves the buffer untouched if it
+    /// does not fit.
     pub fn write_str(&mut self, str: &str) -> bool {
-        // Pre-check: does the whole string fit?
-        if self.size + str.len() > MAX_BUFFER {
+        let bytes = str.as_bytes();
+        let end = self.size + bytes.len();
+        if end > MAX_BUFFER {
             return false;
         }
-
-        let start_size = self.size;
-        for (i, c) in str.char_indices() {
-            let end = i + c.len_utf8();
-            self.write_char(&str.as_bytes()[i..end]);
-        }
-        start_size != self.size || str.is_empty()
+        self.buffer[self.size..end].copy_from_slice(bytes);
+        self.size = end;
+        true
     }
 
     pub fn reset(&mut self) {
@@ -74,11 +61,13 @@ impl<const MAX_BUFFER: usize> Buffer<MAX_BUFFER> {
         }
     }
 
-    /// Each bytes array expected to have exactly one vald utf8 charcter.
-    /// Returns `false` and leaves the buffer untouched if `bytes` is not
-    /// valid UTF-8, does not fit or `pos` is out of range.
-    pub fn write_at_char_pos(&mut self, bytes: &[u8], pos: usize) -> bool {
-        if core::str::from_utf8(bytes).is_err() || self.size + bytes.len() > MAX_BUFFER {
+    /// Insert a character before the character at `pos` (or append it when
+    /// `pos` equals the character count). Returns `false` and leaves the
+    /// buffer untouched if it does not fit or `pos` is out of range.
+    pub fn write_at_char_pos(&mut self, c: char, pos: usize) -> bool {
+        let mut tmp = [0; 4];
+        let bytes = c.encode_utf8(&mut tmp).as_bytes();
+        if self.size + bytes.len() > MAX_BUFFER {
             return false;
         }
 
@@ -90,10 +79,7 @@ impl<const MAX_BUFFER: usize> Buffer<MAX_BUFFER> {
 
         self.buffer
             .copy_within(byte_idx..self.size, byte_idx + bytes.len());
-        for (i, &b) in bytes.iter().enumerate() {
-            self.buffer[byte_idx + i] = b;
-        }
-
+        self.buffer[byte_idx..byte_idx + bytes.len()].copy_from_slice(bytes);
         self.size += bytes.len();
 
         true
@@ -333,60 +319,49 @@ impl<const MAX_BUFFER: usize> Buffer<MAX_BUFFER> {
         let mut scratch = [0u8; MAX_BUFFER];
         let len = serde_json_core::to_slice(value, &mut scratch)
             .map_err(|_| RuntimeError::BufferTooSmall)?;
-        let json = &scratch[..len];
+        // serde_json_core always produces UTF-8; checking it here keeps this
+        // code free of `unsafe`.
+        let json = core::str::from_utf8(&scratch[..len])
+            .map_err(|_| RuntimeError::Msg("serializer produced invalid UTF-8"))?;
 
         if pretty {
             self.pretty_print_json(json)
         } else {
-            // SAFETY: serde_json_core produces valid UTF-8 JSON.
-            let s = unsafe { core::str::from_utf8_unchecked(json) };
-            if s.is_empty() || Buffer::write_str(self, s) {
-                Ok(())
-            } else {
-                Err(RuntimeError::BufferTooSmall)
-            }
+            self.put(json)
         }
     }
 
-    /// Walk a compact JSON byte string and append it pretty-printed.
+    /// Walk a compact JSON string and append it pretty-printed.
+    ///
+    /// String literals are copied as whole `&str` slices (their boundaries are
+    /// ASCII quotes), everything outside of them is ASCII. So the buffer stays
+    /// valid UTF-8 even when it runs out of space part-way through.
     #[cfg(feature = "json")]
-    fn pretty_print_json(&mut self, json: &[u8]) -> Result<(), RuntimeError> {
+    fn pretty_print_json(&mut self, json: &str) -> Result<(), RuntimeError> {
+        let bytes = json.as_bytes();
         let mut depth: usize = 0;
-        let mut in_string = false;
-        let mut escape = false;
         let mut i = 0;
 
-        while i < json.len() {
-            let b = json[i];
-
-            if in_string {
-                self.put_byte(b)?;
-                if escape {
-                    escape = false;
-                } else if b == b'\\' {
-                    escape = true;
-                } else if b == b'"' {
-                    in_string = false;
-                }
-                i += 1;
-                continue;
-            }
+        while i < bytes.len() {
+            let b = bytes[i];
 
             match b {
                 b'"' => {
-                    in_string = true;
-                    self.put_byte(b)?;
+                    let end = string_literal_end(bytes, i);
+                    self.put(&json[i..end])?;
+                    i = end;
+                    continue;
                 }
                 b'{' | b'[' => {
                     let close = if b == b'{' { b'}' } else { b']' };
                     // Empty container: emit `{}` or `[]` on a single line.
-                    if json.get(i + 1).copied() == Some(close) {
-                        self.put_byte(b)?;
-                        self.put_byte(close)?;
+                    if bytes.get(i + 1).copied() == Some(close) {
+                        self.put_ascii(b)?;
+                        self.put_ascii(close)?;
                         i += 2;
                         continue;
                     }
-                    self.put_byte(b)?;
+                    self.put_ascii(b)?;
                     depth += 1;
                     self.put("\r\n")?;
                     self.write_indent(depth)?;
@@ -395,17 +370,17 @@ impl<const MAX_BUFFER: usize> Buffer<MAX_BUFFER> {
                     depth = depth.saturating_sub(1);
                     self.put("\r\n")?;
                     self.write_indent(depth)?;
-                    self.put_byte(b)?;
+                    self.put_ascii(b)?;
                 }
                 b',' => {
-                    self.put_byte(b)?;
+                    self.put_ascii(b)?;
                     self.put("\r\n")?;
                     self.write_indent(depth)?;
                 }
                 b':' => {
                     self.put(": ")?;
                 }
-                _ => self.put_byte(b)?,
+                _ => self.put_ascii(b)?,
             }
             i += 1;
         }
@@ -420,16 +395,34 @@ impl<const MAX_BUFFER: usize> Buffer<MAX_BUFFER> {
         Ok(())
     }
 
+    /// Append a byte from outside a JSON string literal, which is always
+    /// ASCII. `b as char` is a valid `char` for any byte, so this can never
+    /// break the UTF-8 invariant.
     #[cfg(feature = "json")]
-    fn put_byte(&mut self, b: u8) -> Result<(), RuntimeError> {
-        // SAFETY: only called with bytes from valid UTF-8 JSON output.
-        let s = unsafe { core::str::from_utf8_unchecked(core::slice::from_ref(&b)) };
-        if Buffer::write_str(self, s) {
+    fn put_ascii(&mut self, b: u8) -> Result<(), RuntimeError> {
+        debug_assert!(b.is_ascii());
+        if self.write_char(b as char) {
             Ok(())
         } else {
             Err(RuntimeError::BufferTooSmall)
         }
     }
+}
+
+/// Index just past the closing quote of the JSON string literal that starts
+/// at `start` (which must point at its opening `"`), or `bytes.len()` if it is
+/// unterminated. The result always lands on a `char` boundary.
+#[cfg(feature = "json")]
+fn string_literal_end(bytes: &[u8], start: usize) -> usize {
+    let mut i = start + 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'"' => return i + 1,
+            _ => i += 1,
+        }
+    }
+    bytes.len()
 }
 
 impl<const MAX_BUFFER: usize> Default for Buffer<MAX_BUFFER> {
@@ -446,15 +439,11 @@ impl<const MAX_BUFFER: usize> FromStr for Buffer<MAX_BUFFER> {
 
     fn from_str(str: &str) -> Result<Self, ()> {
         let mut buffer = Buffer::<MAX_BUFFER>::new();
-        let mut acc = Utf8Accumulator::new();
-
-        for byte in str.as_bytes().iter() {
-            if let Some(char) = acc.push(*byte) {
-                buffer.write_char(char.as_bytes());
-            }
+        if buffer.write_str(str) {
+            Ok(buffer)
+        } else {
+            Err(())
         }
-
-        Ok(buffer)
     }
 }
 
@@ -525,25 +514,25 @@ mod tests {
     fn write_at_char_pos_multibyte() {
         let mut buffer = Buffer::<16>::new();
         // [a, 😀, b] 1+4+1 = 6 bytes
-        buffer.write_char("a\u{1F600}b".as_bytes());
-        assert!(buffer.write_at_char_pos(b"X", 1));
+        buffer.write_str("a\u{1F600}b");
+        assert!(buffer.write_at_char_pos('X', 1));
         assert_eq!(buffer.as_bytes().unwrap(), "aX\u{1F600}b".as_bytes());
-        assert!(buffer.write_at_char_pos(b"Y", 2));
+        assert!(buffer.write_at_char_pos('Y', 2));
         assert_eq!(buffer.as_bytes().unwrap(), "aXY\u{1F600}b".as_bytes());
     }
 
     #[test]
     fn write_at_char_pos_at_the_end() {
         let mut buffer = Buffer::<16>::new();
-        buffer.write_char(b"abc");
-        assert!(buffer.write_at_char_pos(b"d", 3));
+        buffer.write_str("abc");
+        assert!(buffer.write_at_char_pos('d', 3));
         assert_eq!(buffer.as_bytes().unwrap(), b"abcd");
     }
 
     #[test]
     fn delete_char_test() {
         let mut buffer = Buffer::<16>::new();
-        buffer.write_char("a\u{1F600}b".as_bytes()); // [a, 😀, b]
+        buffer.write_str("a\u{1F600}b"); // [a, 😀, b]
         assert!(buffer.delete_char(1));
         assert_eq!(buffer.as_bytes().unwrap(), "\u{1F600}b".as_bytes());
         assert!(buffer.delete_char(1));
@@ -555,27 +544,36 @@ mod tests {
     #[test]
     fn delete_char_out_of_bounds() {
         let mut buffer = Buffer::<16>::new();
-        buffer.write_char(b"abc");
+        buffer.write_str("abc");
         assert!(!buffer.delete_char(0));
         assert!(!buffer.delete_char(4));
     }
 
     #[test]
-    fn write_char_rejects_invalid_utf8() {
-        let mut buffer = Buffer::<16>::new();
-        assert!(buffer.write_char(b"a"));
-        assert!(!buffer.write_char(&[0xFF, 0xFE]));
-        assert!(!buffer.write_char(&[0xE6])); // truncated multi-byte sequence
-        assert_eq!(buffer.as_str(), Some("a"));
+    fn write_char_multibyte_and_capacity() {
+        let mut buffer = Buffer::<4>::new();
+        assert!(buffer.write_char('a'));
+        assert!(buffer.write_char('é')); // 2 bytes
+        assert!(!buffer.write_char('€')); // 3 bytes, does not fit
+        assert!(buffer.write_char('b'));
+        assert_eq!(buffer.as_str(), Some("aéb"));
     }
 
     #[test]
-    fn write_at_char_pos_rejects_invalid_utf8() {
-        let mut buffer = Buffer::<16>::new();
+    fn write_at_char_pos_rejects_when_full_or_out_of_range() {
+        let mut buffer = Buffer::<4>::new();
         buffer.write_str("ab");
-        assert!(!buffer.write_at_char_pos(&[0x80], 1));
-        assert!(buffer.write_at_char_pos("é".as_bytes(), 1));
+        assert!(!buffer.write_at_char_pos('x', 3)); // past the end
+        assert!(!buffer.write_at_char_pos('€', 1)); // does not fit
+        assert!(buffer.write_at_char_pos('é', 1));
         assert_eq!(buffer.as_str(), Some("aéb"));
+    }
+
+    #[test]
+    fn from_str_rejects_too_long_input() {
+        assert!(Buffer::<3>::from_str("abcd").is_err());
+        let mut buffer = Buffer::<3>::from_str("aé").unwrap();
+        assert_eq!(buffer.as_str(), Some("aé"));
     }
 
     /// Helper: render the buffer's contents as a `&str` for assertions.
@@ -1034,6 +1032,28 @@ mod json_tests {
 
         let err = buf.write_json(&cfg, false).unwrap_err();
         assert_eq!(err, RuntimeError::BufferTooSmall);
+    }
+
+    #[derive(Serialize)]
+    struct Text {
+        n: &'static str,
+    }
+
+    #[test]
+    fn pretty_preserves_non_ascii_strings() {
+        let mut buf: Buffer<64> = Buffer::new();
+        buf.write_json(&Text { n: "日本 \"é\" 🦀" }, true).unwrap();
+        assert_eq!(as_str(&buf), "{\r\n  \"n\": \"日本 \\\"é\\\" 🦀\"\r\n}");
+    }
+
+    #[test]
+    fn pretty_out_of_space_inside_multibyte_string_keeps_utf8_valid() {
+        // Compact `{"n":"éééé"}` is 16 bytes and fits, the pretty form
+        // does not: it runs out of space inside the string literal.
+        let mut buf: Buffer<16> = Buffer::new();
+        let err = buf.write_json(&Text { n: "éééé" }, true).unwrap_err();
+        assert_eq!(err, RuntimeError::BufferTooSmall);
+        assert_eq!(as_str(&buf), "{\r\n  \"n\": ");
     }
 
     #[test]

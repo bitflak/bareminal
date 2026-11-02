@@ -355,8 +355,9 @@ where
                     };
                 }
                 InputType::Char(char) => {
-                    let bytes = char.as_bytes();
-                    if self.cmdline.insert_char(bytes) {
+                    if self.cmdline.insert_char(char) {
+                        let mut tmp = [0; 4];
+                        let bytes = char.encode_utf8(&mut tmp).as_bytes();
                         self.writer.write(INSERT_CHAR)?;
                         self.writer.write(bytes)?;
                     }

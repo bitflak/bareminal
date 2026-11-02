@@ -83,8 +83,8 @@ impl<const MAX_CMD_BUFFER: usize, const HISTORY_SIZE: usize> CmdLine<MAX_CMD_BUF
         self.total = count;
     }
 
-    pub fn insert_char(&mut self, bytes: &[u8]) -> bool {
-        if self.output.write_at_char_pos(bytes, self.cursor) {
+    pub fn insert_char(&mut self, c: char) -> bool {
+        if self.output.write_at_char_pos(c, self.cursor) {
             self.cursor += 1;
             self.total += 1;
             return true;
@@ -95,10 +95,8 @@ impl<const MAX_CMD_BUFFER: usize, const HISTORY_SIZE: usize> CmdLine<MAX_CMD_BUF
     pub fn insert_chars(&mut self, str: &str) -> bool {
         let start_len = self.total;
 
-        for (i, c) in str.char_indices() {
-            let end = i + c.len_utf8();
-            let bytes: &[u8] = &str.as_bytes()[i..end];
-            self.insert_char(bytes);
+        for c in str.chars() {
+            self.insert_char(c);
         }
 
         start_len != self.total
