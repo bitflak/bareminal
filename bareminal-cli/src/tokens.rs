@@ -36,9 +36,12 @@ impl<'a> Tokens<'a> {
         if offset >= self.tokens.len() {
             return TokensIter::new("", true);
         }
-        // SAFETY: offset is at a token boundary by contract.
-        let rest = unsafe { self.tokens.get_unchecked(offset..) };
-        TokensIter::new(rest, rest.is_empty())
+        // An offset inside a character would make an invalid `&str`;
+        // treat it like an exhausted iterator instead.
+        match self.tokens.get(offset..) {
+            Some(rest) => TokensIter::new(rest, rest.is_empty()),
+            None => TokensIter::new("", true),
+        }
     }
 }
 
@@ -220,6 +223,14 @@ mod tests {
         let out = delimit_spaces(&mut s);
         assert_eq!(out, "");
         assert_eq!(out.len(), 0);
+    }
+
+    #[test]
+    fn iter_from_inside_a_character_is_exhausted() {
+        let mut s = String::<64>::try_from("é a").unwrap();
+        let tokens = Tokens::new(&mut s);
+        let mut iter = tokens.iter_from(1);
+        assert_eq!(iter.next(), None);
     }
 
     #[test]
