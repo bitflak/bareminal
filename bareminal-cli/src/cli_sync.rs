@@ -143,6 +143,7 @@ pub struct Bareminal<C, W: Write, const MAX_CMD_BUFFER: usize = 256, const HISTO
     writer: CommandWriter<W>,
     cmdline: cmdline::CmdLine<MAX_CMD_BUFFER, HISTORY_SIZE>,
     last_was_tab: bool,
+    prompt: &'static str,
     _phantom: core::marker::PhantomData<C>,
 }
 
@@ -153,11 +154,17 @@ where
     W: Write,
 {
     pub fn new(writer: W) -> Result<Self, RuntimeError> {
+        Self::with_prompt(writer, DEFAULT_PROMPT)
+    }
+
+    /// Like [`Self::new`], but draws `prompt` instead of [`DEFAULT_PROMPT`].
+    pub fn with_prompt(writer: W, prompt: &'static str) -> Result<Self, RuntimeError> {
         let mut cli = Self {
             processor: InputParser::new(),
             cmdline: cmdline::CmdLine::<MAX_CMD_BUFFER, HISTORY_SIZE>::new(),
             writer: CommandWriter { writer },
             last_was_tab: false,
+            prompt,
             _phantom: core::marker::PhantomData,
         };
 
@@ -168,7 +175,7 @@ where
 
     pub fn init_prompt(&mut self) -> Result<(), RuntimeError> {
         self.writer
-            .write(PROMPT)
+            .write(self.prompt.as_bytes())
             .map_err(|_| RuntimeError::WriteFailed)?;
         self.writer.flush().map_err(|_| RuntimeError::FlushFailed)
     }
@@ -183,7 +190,8 @@ where
 
     /// Redraws the prompt in the current line
     fn redraw_prompt(&mut self) -> Result<(), RuntimeError> {
-        self.write(CRCLPROMPT)?;
+        self.writer.write(CRCL)?;
+        self.write(self.prompt.as_bytes())?;
         if let Some(cmdline_bytes) = self.cmdline.as_bytes() {
             self.writer
                 .write(cmdline_bytes)
@@ -250,7 +258,8 @@ where
                                         match C::parse(&mut tokens_iter) {
                                             Ok(command) => {
                                                 if count < 1 {
-                                                    self.writer.write(CRLFPROMPT)?;
+                                                    self.writer.write(CRLF)?;
+                                                    self.writer.write(self.prompt.as_bytes())?;
                                                     count += 1;
                                                 }
                                                 self.cmdline.enqueue()?;
@@ -312,7 +321,8 @@ where
                         }
                         Control::Nak => {
                             self.cmdline.reset();
-                            self.writer.write(CRCLPROMPT)?;
+                            self.writer.write(CRCL)?;
+                            self.writer.write(self.prompt.as_bytes())?;
                         }
                         Control::Tab => {
                             self.last_was_tab = true;
@@ -484,6 +494,19 @@ mod tests {
         let _cli: Bareminal<TestCommand, _, 256, 4> = Bareminal::new(mw.clone()).unwrap();
         let out = mw.as_str();
         assert!(!out.is_empty(), "expected prompt to be written");
+    }
+
+    #[test]
+    fn with_prompt_draws_custom_prompt() {
+        let mw = MockWriter::new();
+        let mut cli: Bareminal<TestCommand, _, 256, 4> =
+            Bareminal::with_prompt(mw.clone(), "board> ").unwrap();
+        let dispatched = run_input(&mut cli, b"hello\r");
+        assert_eq!(dispatched, ["Hello"]);
+        let out = mw.as_str();
+        assert!(out.starts_with("board> "), "{:?}", out);
+        assert!(out.matches("board> ").count() >= 2, "{:?}", out);
+        assert!(!out.contains("❯"), "{:?}", out);
     }
 
     #[test]

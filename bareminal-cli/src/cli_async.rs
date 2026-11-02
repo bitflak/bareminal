@@ -258,6 +258,7 @@ where
     pending_offset: usize,
     pending_active: bool,
     last_was_tab: bool,
+    prompt: &'static str,
     _phantom: core::marker::PhantomData<C>,
 }
 
@@ -267,6 +268,11 @@ where
     W: AsyncWrite + Unpin,
 {
     pub async fn new(writer: W) -> Result<Self, RuntimeError> {
+        Self::with_prompt(writer, DEFAULT_PROMPT).await
+    }
+
+    /// Like [`Self::new`], but draws `prompt` instead of [`DEFAULT_PROMPT`].
+    pub async fn with_prompt(writer: W, prompt: &'static str) -> Result<Self, RuntimeError> {
         let mut cli = Self {
             processor: InputParser::new(),
             cmdline: cmdline::CmdLine::new(),
@@ -275,6 +281,7 @@ where
             pending_offset: 0,
             pending_active: false,
             last_was_tab: false,
+            prompt,
             _phantom: core::marker::PhantomData,
         };
 
@@ -285,7 +292,7 @@ where
 
     async fn init_prompt(&mut self) -> Result<(), RuntimeError> {
         self.writer
-            .write(PROMPT)
+            .write(self.prompt.as_bytes())
             .await
             .map_err(|_| RuntimeError::WriteFailed)?;
         self.writer
@@ -304,7 +311,8 @@ where
 
     /// Redraws the prompt in the current line
     pub async fn redraw_prompt(&mut self) -> Result<(), RuntimeError> {
-        self.writer.write(CRCLPROMPT).await?;
+        self.writer.write(CRCL).await?;
+        self.writer.write(self.prompt.as_bytes()).await?;
         if let Some(cmdline_bytes) = self.cmdline.as_bytes() {
             self.writer
                 .write(cmdline_bytes)
@@ -375,7 +383,8 @@ where
                         }
                         Control::Nak => {
                             self.cmdline.reset();
-                            self.writer.flush_write(CRCLPROMPT).await?;
+                            self.writer.write(CRCL).await?;
+                            self.writer.flush_write(self.prompt.as_bytes()).await?;
                         }
                         Control::Tab => {
                             self.last_was_tab = true;
@@ -439,7 +448,8 @@ where
                     self.writer
                         .write_line("Run help for more information".as_bytes())
                         .await?;
-                    self.writer.write(CRCLPROMPT).await?;
+                    self.writer.write(CRCL).await?;
+                    self.writer.write(self.prompt.as_bytes()).await?;
                     if let Some(cmdline_bytes) = self.cmdline.as_bytes() {
                         self.writer
                             .write(cmdline_bytes)
@@ -485,7 +495,8 @@ where
         match result {
             Ok(command) => {
                 if self.pending_offset == 0 {
-                    self.writer.write(CRLFPROMPT).await?;
+                    self.writer.write(CRLF).await?;
+                    self.writer.write(self.prompt.as_bytes()).await?;
                     self.cmdline.enqueue()?;
                     self.cmdline.reset();
                 }
@@ -634,6 +645,19 @@ mod tests {
             "expected prompt char in: {:?}",
             captured
         );
+    }
+
+    #[tokio::test]
+    async fn with_prompt_draws_custom_prompt() {
+        let writer = MockWriter::new();
+        let mut cli: Bareminal<TestCommand, _, 256, 4> =
+            Bareminal::with_prompt(writer, "board> ").await.unwrap();
+        for byte in b"x\x15" {
+            cli.add_byte(*byte).await.unwrap();
+        }
+        let captured = cli.writer.writer.as_str();
+        assert_eq!(captured.matches("board> ").count(), 2, "{:?}", captured);
+        assert!(!captured.contains("❯"), "{:?}", captured);
     }
 
     #[tokio::test]
