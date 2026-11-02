@@ -317,6 +317,7 @@ impl<const MAX_BUFFER: usize> Buffer<MAX_BUFFER> {
 
     /// Serialize a value as pretty-printed JSON and append it to the buffer.
     /// Uses 2-space indentation.
+    #[cfg(feature = "json")]
     pub fn write_json<T: serde::Serialize>(
         &mut self,
         value: &T,
@@ -341,6 +342,7 @@ impl<const MAX_BUFFER: usize> Buffer<MAX_BUFFER> {
     }
 
     /// Walk a compact JSON byte string and append it pretty-printed.
+    #[cfg(feature = "json")]
     fn pretty_print_json(&mut self, json: &[u8]) -> Result<(), RuntimeError> {
         let mut depth: usize = 0;
         let mut in_string = false;
@@ -403,6 +405,7 @@ impl<const MAX_BUFFER: usize> Buffer<MAX_BUFFER> {
         Ok(())
     }
 
+    #[cfg(feature = "json")]
     fn write_indent(&mut self, depth: usize) -> Result<(), RuntimeError> {
         for _ in 0..depth {
             self.put("  ")?;
@@ -410,6 +413,7 @@ impl<const MAX_BUFFER: usize> Buffer<MAX_BUFFER> {
         Ok(())
     }
 
+    #[cfg(feature = "json")]
     fn put_byte(&mut self, b: u8) -> Result<(), RuntimeError> {
         // SAFETY: only called with bytes from valid UTF-8 JSON output.
         let s = unsafe { core::str::from_utf8_unchecked(core::slice::from_ref(&b)) };
@@ -548,7 +552,7 @@ mod tests {
     }
 
     /// Helper: render the buffer's contents as a `&str` for assertions.
-    fn as_str<const N: usize>(buf: &Buffer<N>) -> &str {
+    pub(super) fn as_str<const N: usize>(buf: &Buffer<N>) -> &str {
         let bytes = buf.as_bytes().expect("buffer should not be empty");
         core::str::from_utf8(bytes).expect("buffer should be valid UTF-8")
     }
@@ -778,7 +782,12 @@ id:       42\r\n";
         let err = buf.write_list(entries, false).unwrap_err();
         assert_eq!(err, RuntimeError::ColumnMismatch);
     }
+}
 
+#[cfg(all(test, feature = "std", feature = "json"))]
+mod json_tests {
+    use super::tests::as_str;
+    use super::*;
     use serde::Serialize;
 
     #[derive(Serialize)]

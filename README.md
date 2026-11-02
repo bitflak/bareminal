@@ -51,6 +51,9 @@ bareminal_cli = { version = "0.3", default-features = false, features = [
 ] }
 ```
 
+`write_json` (rendering values with `serde` / `serde-json-core`) is behind the
+`json` feature; add `"json"` to the features list to use it.
+
 Declare your commands by deriving the `Command` proc macro for an enum:
 
 ```rust,ignore

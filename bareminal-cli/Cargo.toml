@@ -13,9 +13,9 @@ keywords = ["no_std", "cli", "embedded"]
 categories = ["command-line-interface", "embedded", "no-std"]
 
 [dependencies]
-heapless = { workspace = true, features = ["serde"] }
-serde = { version = "1.0", default-features = false, features = ["derive"] }
-serde-json-core = "0.6"
+heapless = { workspace = true }
+serde = { version = "1.0", default-features = false, features = ["derive"], optional = true }
+serde-json-core = { version = "0.6", optional = true }
 tokio = { version = "1", features = [
   "io-std",
   "io-util",
@@ -39,3 +39,4 @@ std = ["alloc"]
 alloc = []
 async-no-std = ["embedded-io-async", "embassy-futures"]
 async-std = ["tokio"]
+json = ["dep:serde", "dep:serde-json-core", "heapless/serde"]

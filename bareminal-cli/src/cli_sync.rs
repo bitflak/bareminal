@@ -125,6 +125,7 @@ impl<W: Write> CommandWriter<W> {
 
     /// Serialize a value as pretty-printed JSON and append it to the buffer.
     /// Uses 2-space indentation.
+    #[cfg(feature = "json")]
     pub fn write_json<const BUFFER_SIZE: usize>(
         &mut self,
         value: &impl serde::Serialize,
