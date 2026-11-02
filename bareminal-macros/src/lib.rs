@@ -12,7 +12,7 @@ use syn::{
 // ── Type analysis ─────────────────────────────────────────────────────────
 
 fn is_ident_type(ty: &Type, name: &str) -> bool {
-    matches!(ty, Type::Path(TypePath { qself: None, path }) if path.is_ident(name))
+    matches!(ty, Type::Path(TypePath { qself: None, path, .. }) if path.is_ident(name))
 }
 
 fn is_str_slice(ty: &Type) -> bool {
@@ -24,7 +24,7 @@ fn is_bool(ty: &Type) -> bool {
 }
 
 fn unwrap_option(ty: &Type) -> Option<&Type> {
-    let Type::Path(TypePath { qself: None, path }) = ty else {
+    let Type::Path(TypePath { qself: None, path, .. }) = ty else {
         return None;
     };
     let last = path.segments.last()?;
