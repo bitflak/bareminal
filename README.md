@@ -31,22 +31,21 @@ Dual-licensed under [Apache 2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT).
 Add bareminal dependency:
 
 ```toml
-bareminal_macros = { version = "0.3" }
+bareminal_macros = { version = "0.4" }
 
-bareminal_cli = { version = "0.3", default-features = false, features = [
+bareminal_cli = { version = "0.4", default-features = false, features = [
   "async-no-std",
-  # optional: implements `defmt::Format` for `RuntimeError`
   "defmt",
 ] }
 
 // or
-bareminal_cli = { version = "0.3", default-features = false, features = [
+bareminal_cli = { version = "0.4", default-features = false, features = [
   "async-std",
 ] }
 
 
 // or
-bareminal_cli = { version = "0.3", default-features = false, features = [
+bareminal_cli = { version = "0.4", default-features = false, features = [
   "std",
 ] }
 ```

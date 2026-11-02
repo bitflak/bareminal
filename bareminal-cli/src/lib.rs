@@ -2,23 +2,28 @@
 //! Add bareminal dependency:
 //!
 //! ```toml
-//! bareminal_macros = { version = "0.1" }
+//! bareminal_macros = { version = "0.4" }
 //!
-//! bareminal_cli = { version = "0.1", default-features = false, features = [
+//! bareminal_cli = { version = "0.4", default-features = false, features = [
 //!   "async-no-std",
+//!   # optional: implements `defmt::Format` for `RuntimeError`
+//!   "defmt",
 //! ] }
 //!
 //! // or
-//! bareminal_cli = { version = "0.1", default-features = false, features = [
+//! bareminal_cli = { version = "0.4", default-features = false, features = [
 //!   "async-std",
 //! ] }
 //!
 //!
 //! // or
-//! bareminal_cli = { version = "0.1", default-features = false, features = [
+//! bareminal_cli = { version = "0.4", default-features = false, features = [
 //!   "std",
 //! ] }
 //! ```
+//!
+//! `write_json` (rendering values with `serde` / `serde-json-core`) is behind the
+//! `json` feature; add `"json"` to the features list to use it.
 //!
 //! Declare your commands by deriving the `Command` proc macro for an enum:
 //!
